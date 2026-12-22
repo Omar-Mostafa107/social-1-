@@ -1,3 +1,5 @@
+import configService from "../../config/config.service.js"
+
 interface EmailTemplateParams {
   title: string
   message: string
@@ -9,7 +11,7 @@ export const emailTemplate = ({
   title,
   message,
   otp,
-  expiresIn = "10 minutes"
+  expiresIn = "5 minutes"
 }: EmailTemplateParams): string => {
   return `
   <!DOCTYPE html>
@@ -24,7 +26,7 @@ export const emailTemplate = ({
       <div style="max-width:600px; margin:0 auto; background:#ffffff; border-radius:12px; overflow:hidden; box-shadow:0 4px 18px rgba(0, 0, 0, 0.06);">
 
         <div style="padding:30px; text-align:center; background:#111827; color:#ffffff;">
-          <h1 style="margin:0; font-size:24px;">Saraha</h1>
+          <h1 style="margin:0; font-size:24px;">${configService.APP_NAME}</h1>
         </div>
 
         <div style="padding:35px 30px; text-align:center;">
@@ -54,7 +56,7 @@ export const emailTemplate = ({
         </div>
 
         <div style="padding:20px 30px; text-align:center; background:#f9fafb; color:#9ca3af; font-size:12px;">
-          © ${new Date().getFullYear()} Saraha. All rights reserved.
+          © ${new Date().getFullYear()} ${configService.APP_NAME}. All rights reserved.
         </div>
 
       </div>

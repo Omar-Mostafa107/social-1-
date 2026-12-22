@@ -4,8 +4,8 @@ import type {
   ProjectionType,
   QueryOptions,
   SortOrder,
-  UpdateQuery,
-  Types
+  Types,
+  UpdateQuery
 } from "mongoose"
 
 type FilterType = Record<string, any>
@@ -24,6 +24,15 @@ interface FindByIdParams {
   populate?: PopulateOptions | (PopulateOptions | string)[]
 }
 
+interface FindManyParams {
+  filter: FilterType
+  projection?: ProjectionType<any> | null
+  options?: QueryOptions | null
+  populate?: PopulateOptions | (PopulateOptions | string)[]
+  sort?: string | Record<string, SortOrder>
+  limit?: number
+}
+
 interface FindOneAndUpdateParams<T> {
   filter: FilterType
   update: UpdateQuery<T>
@@ -40,15 +49,16 @@ interface FindByIdAndUpdateParams<T> {
 
 interface PaginationParams {
   filter: FilterType
+  projection?: ProjectionType<any> | null
   page?: number | string
   limit?: number | string
   sort?: string | Record<string, SortOrder>
   populate?: PopulateOptions | (PopulateOptions | string)[]
+  lean?: boolean
 }
 
 interface CreateParams<T> {
   data: Partial<T>
-  options?: QueryOptions
 }
 
 interface UpdateParams<T> {
@@ -79,6 +89,22 @@ export default function createBaseRepo<T>(model: Model<T>) {
       return await query.exec()
     },
 
+    find: async ({ filter, projection, options, populate, sort, limit }: FindManyParams) => {
+      const query = model.find(filter, projection, options)
+      if (sort) query.sort(sort)
+      if (limit) query.limit(limit)
+      if (populate) query.populate(populate as PopulateOptions)
+      return await query.exec()
+    },
+
+    exists: async ({ filter }: { filter: FilterType }) => {
+      return await model.exists(filter)
+    },
+
+    countDocuments: async ({ filter }: { filter: FilterType }) => {
+      return await model.countDocuments(filter)
+    },
+
     findOneAndUpdate: async ({ filter, update, options, populate }: FindOneAndUpdateParams<T>) => {
       const query = model.findOneAndUpdate(filter, update, {
         returnDocument: "after",
@@ -99,16 +125,18 @@ export default function createBaseRepo<T>(model: Model<T>) {
 
     pagination: async ({
       filter,
+      projection,
       page = 1,
       limit = 10,
       sort,
-      populate
-    }: PaginationParams): Promise<{ result: T[]; meta: PaginationMeta }> => {
-      const pageNum = Number(page) || 1
-      const limitNum = Number(limit) || 10
+      populate,
+      lean = false
+    }: PaginationParams): Promise<{ result: any[]; meta: PaginationMeta }> => {
+      const pageNum = Math.max(Number(page) || 1, 1)
+      const limitNum = Math.min(Math.max(Number(limit) || 10, 1), 50)
       const skip = (pageNum - 1) * limitNum
 
-      const query = model.find(filter).skip(skip).limit(limitNum)
+      const query = model.find(filter, projection).skip(skip).limit(limitNum)
 
       if (sort) {
         query.sort(sort)
@@ -118,14 +146,20 @@ export default function createBaseRepo<T>(model: Model<T>) {
         query.populate(populate as PopulateOptions)
       }
 
-      const result = await query.exec()
-      const totalDocs = await model.countDocuments(filter)
+      if (lean) {
+        query.lean()
+      }
+
+      const [result, totalDocs] = await Promise.all([
+        query.exec(),
+        model.countDocuments(filter)
+      ])
       const totalPages = Math.ceil(totalDocs / limitNum)
       const hasNextPage = pageNum < totalPages
       const hasPrevPage = pageNum > 1
 
       return {
-        result: result as unknown as T[],
+        result,
         meta: {
           total: totalDocs,
           currPage: pageNum,

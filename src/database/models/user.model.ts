@@ -2,22 +2,29 @@ import mongoose, { Schema, type HydratedDocument, type Model, type Types } from 
 import { GenderEnum, type GenderEnumType } from "../../common/enums/gender.enum.js"
 import { RoleEnum, type RoleEnumType } from "../../common/enums/role.enum.js"
 import { ProviderEnum, type ProviderEnumType } from "../../common/enums/provider.enum.js"
+import { baseOptions } from "./schemaOptions.js"
 
 export interface IUser {
   _id: Types.ObjectId
   id?: string
   firstName: string
   lastName: string
+  username: string
   email: string
+  bio: string
   gender: GenderEnumType
   password?: string
   phone?: string
   role: RoleEnumType
   provider: ProviderEnumType
   image?: string
+  coverImage?: string
+  followersCount: number
+  followingCount: number
+  postsCount: number
   confirmEmail?: Date
   changeCredenitalsAt?: Date
-  userName?: string
+  fullName?: string
   createdAt?: Date
   updatedAt?: Date
 }
@@ -29,21 +36,38 @@ const userSchema = new Schema<IUser>(
     firstName: {
       type: String,
       maxLength: 50,
-      minLength: 2,
+      trim: true,
       required: true
     },
     lastName: {
       type: String,
       maxLength: 50,
-      minLength: 2,
-      required: true
+      trim: true,
+      default: ""
+    },
+    username: {
+      type: String,
+      minLength: 3,
+      maxLength: 30,
+      lowercase: true,
+      trim: true,
+      required: true,
+      unique: true
     },
     email: {
       type: String,
-      maxLength: 50,
+      maxLength: 100,
       minLength: 2,
+      lowercase: true,
+      trim: true,
       required: true,
       unique: true
+    },
+    bio: {
+      type: String,
+      maxLength: 160,
+      trim: true,
+      default: ""
     },
     gender: {
       type: Number,
@@ -70,32 +94,38 @@ const userSchema = new Schema<IUser>(
       default: ProviderEnum.system
     },
     image: String,
+    coverImage: String,
+    followersCount: { type: Number, default: 0, min: 0 },
+    followingCount: { type: Number, default: 0, min: 0 },
+    postsCount: { type: Number, default: 0, min: 0 },
     confirmEmail: Date,
     changeCredenitalsAt: Date
   },
   {
-    timestamps: true,
-    strict: true,
-    strictQuery: true,
+    ...baseOptions,
+    autoIndex: true,
     toJSON: {
-      virtuals: true
-    },
-    toObject: {
-      virtuals: true
-    },
-    autoIndex: true
+      virtuals: true,
+      transform: (_doc: unknown, ret: Record<string, any>) => {
+        delete ret.password
+        delete ret.__v
+        delete ret.id
+        delete ret.changeCredenitalsAt
+        return ret
+      }
+    }
   }
 )
 
 userSchema
-  .virtual("userName")
+  .virtual("fullName")
   .set(function (this: UserDocument, value: string) {
-    const [firstName, lastName] = value.split(" ")
+    const [firstName, ...rest] = value.trim().split(/\s+/)
     this.firstName = firstName
-    this.lastName = lastName
+    this.lastName = rest.join(" ")
   })
   .get(function (this: UserDocument) {
-    return `${this.firstName} ${this.lastName}`
+    return `${this.firstName} ${this.lastName}`.trim()
   })
 
 export const userModel: Model<IUser> = mongoose.model<IUser>("User", userSchema)

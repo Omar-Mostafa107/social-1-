@@ -9,12 +9,10 @@ export const transporter = createTransport({
   }
 })
 
-try {
-  await transporter.verify()
-  console.log("Server is ready to take our messages")
-} catch (err) {
-  console.error("Verification failed:", err)
-}
+transporter
+  .verify()
+  .then(() => console.info("Mail server is ready"))
+  .catch((err: Error) => console.error("Mail verification failed:", err.message))
 
 interface SendMailParams {
   receivers: Pick<SendMailOptions, "to" | "cc" | "bcc">
@@ -28,13 +26,12 @@ export const sendMail = async ({
   html
 }: SendMailParams): Promise<void> => {
   try {
-    const info = await transporter.sendMail({
-      from: `Saraha-49<${configService.EMAIL_USER}>`,
+    await transporter.sendMail({
+      from: `"${configService.APP_NAME}" <${configService.EMAIL_USER}>`,
       ...receivers,
       subject,
       html
     })
-    console.log(info)
   } catch (e) {
     console.error(e)
   }

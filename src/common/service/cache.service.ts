@@ -67,14 +67,11 @@ export const del = async ({ keys }: DelParams): Promise<number> => {
 }
 
 export const keys = async ({ prefix }: PrefixParams): Promise<string[]> => {
-  const res = await client.keys(`${prefix}*`)
-  console.log(res)
-  return res
+  return await client.keys(`${prefix}*`)
 }
 
 export const delByPrefix = async ({ prefix }: PrefixParams): Promise<number> => {
   const data = await keys({ prefix })
-  console.log(data)
   if (data.length === 0) return 0
   return await client.del(data)
 }

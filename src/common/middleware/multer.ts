@@ -1,16 +1,18 @@
 import type { RequestHandler } from "express"
 import multer from "multer"
-import fs from "node:fs"
-import { fileTypeFromBuffer, fileTypeFromFile } from "file-type"
+import crypto from "node:crypto"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { fileTypeFromBuffer, type FileTypeResult } from "file-type"
 import { BadRequestException } from "../utils/exceptions.js"
+import { UPLOADS_ROOT } from "../utils/files.js"
 
 export const fileTypes = {
-  image: ["image/jpeg", "image/jpg", "image/png"],
+  image: ["image/jpeg", "image/png", "image/webp"],
   pdf: ["application/pdf"]
 } as const
 
 interface MulterOptions {
-  storageFolder?: string
   types?: readonly string[]
   maxFileSize?: number
 }
@@ -20,27 +22,25 @@ interface ProcessFilesOptions {
   storageFolder?: string
 }
 
-interface CheckFileParams {
+interface SaveFileParams {
   file: Express.Multer.File
   storageFolder: string
-  types: readonly string[]
+  detected: FileTypeResult
 }
 
 export const multerMiddleWare = ({
   types = fileTypes.image,
   maxFileSize = 5
 }: MulterOptions = {}) => {
-  const memStorage = multer.memoryStorage()
-
   const fileFilter: multer.Options["fileFilter"] = (_req, file, cb) => {
     if (!types.includes(file.mimetype)) {
-      return cb(new Error("not allowed file type"))
+      return cb(Object.assign(new Error("not allowed file type"), { cause: 400 }))
     }
     cb(null, true)
   }
 
   return multer({
-    storage: memStorage,
+    storage: multer.memoryStorage(),
     fileFilter,
     limits: {
       fileSize: maxFileSize * 1024 * 1024
@@ -54,51 +54,45 @@ export const processFiles = ({
 }: ProcessFilesOptions = {}): RequestHandler => {
   return async (req, _res, next) => {
     if (req.file) {
-      req.file = await checkFile({ file: req.file, storageFolder, types })
+      const [detected] = await detectTypes([req.file], types)
+      req.file = await saveFile({ file: req.file, storageFolder, detected })
     } else if (Array.isArray(req.files) && req.files.length > 0) {
-      const data = req.files.map((file) => checkFile({ file, storageFolder, types }))
-      req.files = await Promise.all(data)
-    } else if (req.files && typeof req.files === "object" && Object.keys(req.files).length > 0) {
-      const entries = Object.entries(req.files)
-      const updatedFiles: Record<string, Express.Multer.File[]> = {}
-      for (const [field, files] of entries) {
-        updatedFiles[field] = await Promise.all(
-          files.map((file) => checkFile({ file, storageFolder, types }))
-        )
-      }
-      req.files = updatedFiles
+      const detected = await detectTypes(req.files, types)
+      req.files = await Promise.all(
+        req.files.map((file, i) => saveFile({ file, storageFolder, detected: detected[i] }))
+      )
     }
     next()
   }
 }
 
-const checkFile = async ({
+const detectTypes = async (
+  files: Express.Multer.File[],
+  types: readonly string[]
+): Promise<FileTypeResult[]> => {
+  const results = await Promise.all(files.map((file) => fileTypeFromBuffer(file.buffer)))
+  results.forEach((result) => {
+    if (!result || !types.includes(result.mime)) {
+      BadRequestException("not allowed file type")
+    }
+  })
+  return results as FileTypeResult[]
+}
+
+const saveFile = async ({
   file,
   storageFolder,
-  types
-}: CheckFileParams): Promise<Express.Multer.File> => {
-  console.log(file)
-  const result = file.buffer
-    ? await fileTypeFromBuffer(file.buffer)
-    : await fileTypeFromFile(file.path)
-  console.log(result)
+  detected
+}: SaveFileParams): Promise<Express.Multer.File> => {
+  const filename = `${Date.now()}-${crypto.randomBytes(6).toString("hex")}.${detected.ext}`
+  const dir = join(UPLOADS_ROOT, storageFolder)
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, filename), file.buffer)
 
-  if (!result || !types.includes(result.mime) || file.mimetype !== result.mime) {
-    if (file.path && fs.existsSync(file.path)) {
-      fs.unlinkSync(file.path)
-    }
-    BadRequestException("not allowed type")
-  }
-
-  if (file.buffer) {
-    const dirPath = `./uploads/${storageFolder}`
-    const fullPath = `${dirPath}/${Date.now()}-${file.originalname}`
-    if (!fs.existsSync(dirPath)) {
-      fs.mkdirSync(dirPath, { recursive: true })
-    }
-    fs.writeFileSync(fullPath, file.buffer)
-    file.path = fullPath
-  }
-
+  file.mimetype = detected.mime
+  file.filename = filename
+  file.destination = dir
+  file.path = `/uploads/${storageFolder}/${filename}`
+  delete (file as { buffer?: Buffer }).buffer
   return file
 }

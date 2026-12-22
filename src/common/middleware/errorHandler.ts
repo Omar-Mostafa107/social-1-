@@ -1,20 +1,49 @@
-import type { ErrorRequestHandler } from "express"
+import type { ErrorRequestHandler, Request } from "express"
 import { ZodError } from "zod"
+import { removeFiles } from "../utils/files.js"
 
-interface HttpError extends Error {
+interface ExtendedError extends Error {
   cause?: number
+  code?: number
+  type?: string
+  keyPattern?: Record<string, unknown>
 }
 
-export const errorHandler: ErrorRequestHandler = (err: HttpError, _req, res, _next) => {
+const cleanupUploadedFiles = async (req: Request): Promise<void> => {
+  const files = [
+    ...(req.file ? [req.file] : []),
+    ...(Array.isArray(req.files) ? req.files : [])
+  ]
+  if (files.length > 0) {
+    await removeFiles(files.map((f) => f.path))
+  }
+}
+
+export const errorHandler: ErrorRequestHandler = async (err: ExtendedError, req, res, _next) => {
+  let status = typeof err.cause === "number" ? err.cause : 500
   let message: unknown = err.message || "internal server error"
+
   if (err instanceof ZodError) {
+    status = 400
     try {
       message = JSON.parse(err.message)
     } catch {
       message = err.message
     }
+  } else if (err.name === "MulterError") {
+    status = 400
+  } else if (err.code === 11000) {
+    status = 409
+    message = `${Object.keys(err.keyPattern || {})[0] || "value"} already exists`
+  } else if (err.type === "entity.parse.failed") {
+    status = 400
+    message = "invalid json body"
   }
-  const status = typeof err.cause === "number" ? err.cause : 500
+
+  await cleanupUploadedFiles(req).catch(() => {})
+
+  if (status >= 500) console.error(err)
+
   res.status(status).json({
     message,
     ...(process.env.NODE_ENV === "production" ? {} : { stack: err.stack })

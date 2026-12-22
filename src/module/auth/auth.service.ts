@@ -1,3 +1,4 @@
+import crypto from "node:crypto"
 import { OAuth2Client } from "google-auth-library"
 import {
   BadRequestException,
@@ -20,7 +21,7 @@ import { encryption } from "../../common/security/encryption.js"
 import { createTokens } from "../../common/security/jwt.js"
 import configService from "../../config/config.service.js"
 import ur from "../../database/repo/user.repo.js"
-import { delByPrefix, get, incrBy, set, ttl } from "../../common/service/cache.service.js"
+import { del, delByPrefix, expire, get, incrBy, set, ttl } from "../../common/service/cache.service.js"
 import {
   userBlockKey,
   userKeyBase,
@@ -37,10 +38,11 @@ const client = new OAuth2Client()
 
 interface SignupInput {
   email: string
+  username: string
+  fullName: string
   password: string
-  phone: string
-  userName: string
-  gender: GenderEnumType
+  phone?: string
+  gender?: GenderEnumType
 }
 
 interface LoginInput {
@@ -61,20 +63,62 @@ interface VerifyOtpParams {
   otp: string
 }
 
-export const signup = async (data: SignupInput) => {
-  const exists = await ur.findOne({
-    filter: { email: data.email },
-    projection: { email: 1 }
+const issueTokens = (user: IUser | UserDocument) => {
+  return createTokens({
+    options: {
+      subject: user._id.toString(),
+      issuer: configService.JWT_ISSUER,
+      audience: [String(user.role)]
+    },
+    role: user.role
+  })
+}
+
+const generateUsername = async (email: string): Promise<string> => {
+  const base =
+    email
+      .split("@")[0]
+      .toLowerCase()
+      .replace(/[^a-z0-9_.]/g, "")
+      .slice(0, 20) || "user"
+  for (let i = 0; i < 5; i++) {
+    const candidate = `${base}${crypto.randomInt(1000, 10000)}`
+    const taken = await ur.findOne({ filter: { username: candidate }, projection: { _id: 1 } })
+    if (!taken) return candidate
+  }
+  return `${base}${crypto.randomBytes(4).toString("hex")}`
+}
+
+export const signup = async ({
+  email,
+  username,
+  fullName,
+  password,
+  phone,
+  gender
+}: SignupInput) => {
+  const found = await ur.findOne({
+    filter: { $or: [{ email }, { username }] },
+    projection: { email: 1, username: 1 }
   })
 
-  if (exists) ConflictException("user already exists")
-  data.password = await myHash({ plainText: data.password, lib: HashEnum.argon })
-  data.phone = encryption(data.phone)
-  const user = await ur.create({ data })
+  if (found) {
+    ConflictException(found.email === email ? "user already exists" : "username already taken")
+  }
+
+  const user = await ur.create({
+    data: {
+      email,
+      username,
+      fullName,
+      gender,
+      password: await myHash({ plainText: password, lib: HashEnum.argon }),
+      ...(phone ? { phone: encryption(phone) } : {})
+    }
+  })
   await createAndSendOtp({ user, subject: emailEventsEnum.SIGNUP })
 
-  const { password: _password, ...safeUser } = user.toObject()
-  return safeUser
+  return user.toJSON()
 }
 
 const createAndSendOtp = async ({
@@ -92,19 +136,19 @@ const createAndSendOtp = async ({
     )
   }
 
-  const otp = Math.trunc(Math.random() * 10000).toString().padStart(4, "5")
-  const userTrails = Number(await get({ key: userOtpTrailsKey({ userId, subject }) })) || 0
+  const trailsKey = userOtpTrailsKey({ userId, subject })
+  const userTrails = Number(await get({ key: trailsKey })) || 0
   if (userTrails >= maxTrails) {
     await set({
       key: userBlockKey({ userId, subject }),
       value: 1,
       ttl: blockedTtl
     })
-    TooManyRequests(
-      `Too many requests , try again after ${Math.ceil(blockedTtl / 60)} minutes`
-    )
+    await del({ keys: [trailsKey] })
+    TooManyRequests(`Too many requests , try again after ${Math.ceil(blockedTtl / 60)} minutes`)
   }
 
+  const otp = crypto.randomInt(100000, 1000000).toString()
   await set({
     key: userSubjectedOtpKey({ userId, subject }),
     value: otp,
@@ -115,7 +159,8 @@ const createAndSendOtp = async ({
     receivers: { to: user.email },
     otp
   })
-  await incrBy({ key: userOtpTrailsKey({ userId, subject }) })
+  const count = await incrBy({ key: trailsKey })
+  if (count === 1) await expire({ key: trailsKey, ttl: 3600 })
 }
 
 export const login = async ({ email, password }: LoginInput) => {
@@ -125,6 +170,7 @@ export const login = async ({ email, password }: LoginInput) => {
   })) as IUser | null
 
   if (!user) NotFoundException("user not found")
+  if (user.provider !== ProviderEnum.system) ForbiddenException("this account uses google login")
   if (!user.confirmEmail) {
     await createAndSendOtp({ user, subject: emailEventsEnum.SIGNUP })
     ForbiddenException("user not confirmed , check your email")
@@ -136,44 +182,21 @@ export const login = async ({ email, password }: LoginInput) => {
   })
   if (!matchPassword) NotFoundException("user not found")
 
-  const tokens = createTokens({
-    options: {
-      subject: user.id || user._id.toString(),
-      issuer: "saraha-49",
-      audience: [String(user.role)]
-    },
-    role: user.role
-  })
-
-  return tokens
+  return issueTokens(user)
 }
 
 export const rotateToken = async (user: RequestUser, payload: AuthJwtPayload) => {
-  const accessIAT = (payload.iat ?? 0) * 1000
-  const accessExpIn = configService.JWT_ACCESS_EXP * 1000
-  const accessExpAt = accessExpIn + accessIAT
-  const currTime = Date.now()
+  const accessExpAt = (payload.iat ?? 0) * 1000 + configService.JWT_ACCESS_EXP * 1000
 
-  if (currTime < accessExpAt) {
+  if (Date.now() < accessExpAt) {
     ConflictException("access token still valid")
   }
 
-  const { accessToken, refreshToken } = createTokens({
-    options: {
-      subject: user.id || user._id.toString(),
-      issuer: "saraha-49",
-      audience: ["admin", "user"]
-    }
-  })
+  const tokens = issueTokens(user)
 
   await revokeTokens(payload)
 
-  return {
-    accessExpAt,
-    currTime,
-    accessToken,
-    refreshToken
-  }
+  return tokens
 }
 
 export const loginWithGmail = async (data: { idToken: string }) => {
@@ -184,9 +207,10 @@ export const loginWithGmail = async (data: { idToken: string }) => {
   const payload = ticket.getPayload()
   if (!payload) UnauthorizedException("invalid google token")
 
-  const { email, email_verified, picture, name } = payload
+  let { email } = payload
+  const { email_verified, picture, name } = payload
   if (!email || !email_verified) UnauthorizedException("this email is not verified")
-
+  email = email.toLowerCase()
   let status = 200
   let user = await ur.findOne({ filter: { email } })
 
@@ -195,22 +219,17 @@ export const loginWithGmail = async (data: { idToken: string }) => {
       data: {
         email,
         image: picture,
-        userName: name,
-        provider: ProviderEnum.google
+        fullName: name || email.split("@")[0],
+        username: await generateUsername(email),
+        provider: ProviderEnum.google,
+        confirmEmail: new Date()
       }
     })
     status = 201
   }
 
   return {
-    tokens: createTokens({
-      options: {
-        subject: user.id || user._id.toString(),
-        issuer: "saraha-49",
-        audience: [String(user.role)]
-      },
-      role: user.role
-    }),
+    tokens: issueTokens(user),
     status
   }
 }
@@ -219,7 +238,6 @@ export const logout = async (
   payload: AuthJwtPayload,
   { action = logoutEnum.DEVICE }: { action?: LogoutEnumType } = {}
 ) => {
-  console.log(action)
   switch (action) {
     case logoutEnum.DEVICE:
       return await revokeTokens(payload)
@@ -237,11 +255,13 @@ const revokeTokens = async (payload: AuthJwtPayload) => {
   const { exp = 0, jti = "", sub = "" } = payload
   const nowInSec = Math.ceil(Date.now() / 1000)
   const tokenTtl = exp - nowInSec
-  await set({
-    key: userRevokeKey({ userId: sub, jti }),
-    value: jti,
-    ttl: tokenTtl
-  })
+  if (tokenTtl > 0) {
+    await set({
+      key: userRevokeKey({ userId: sub, jti }),
+      value: jti,
+      ttl: tokenTtl
+    })
+  }
   return { ...payload, nowInSec, ttl: tokenTtl }
 }
 
@@ -250,6 +270,9 @@ export const confirmEmail = async ({ email, otp }: { email: string; otp: string 
 
   if (!user) {
     NotFoundException("user not found")
+  }
+  if (user.confirmEmail) {
+    ConflictException("email already confirmed")
   }
 
   const userId = user._id.toString()
@@ -262,13 +285,8 @@ export const confirmEmail = async ({ email, otp }: { email: string; otp: string 
   await delByPrefix({ prefix: userSubjectedOtpKey({ userId, subject }) })
 }
 
-export const resendOtp = async ({
-  email,
-  subject
-}: {
-  email: string
-  subject: EmailEventsEnumType
-}): Promise<void> => {
+export const resendOtp = async ({ email }: { email: string }): Promise<void> => {
+  const subject = emailEventsEnum.SIGNUP
   const user = await ur.findOne({
     filter: {
       $and: [
@@ -295,10 +313,10 @@ export const resendOtp = async ({
 
 export const forgetPassword = async ({ email }: { email: string }): Promise<void> => {
   const user = await ur.findOne({
-    filter: { email, confirmEmail: { $exists: true } }
+    filter: { email, provider: ProviderEnum.system, confirmEmail: { $exists: true, $ne: null } }
   })
   if (!user) {
-    NotFoundException("user nor found or not confirmed")
+    NotFoundException("user not found or not confirmed")
   }
 
   await createAndSendOtp({
@@ -307,10 +325,10 @@ export const forgetPassword = async ({ email }: { email: string }): Promise<void
   })
 }
 
-export const verifyForgetPassword = async ({ email, otp }: { email: string; otp: string }) => {
+const checkForgetPasswordOtp = async ({ email, otp }: { email: string; otp: string }) => {
   const user = await ur.findOne({ filter: { email } })
   if (!user) {
-    NotFoundException("user nor found")
+    NotFoundException("user not found")
   }
   const userId = user._id.toString()
   const subject = emailEventsEnum.FORGET
@@ -329,6 +347,11 @@ export const verifyForgetPassword = async ({ email, otp }: { email: string; otp:
   return user
 }
 
+export const verifyForgetPassword = async ({ email, otp }: { email: string; otp: string }) => {
+  await checkForgetPasswordOtp({ email, otp })
+  return { verified: true }
+}
+
 export const resetPassword = async ({
   email,
   otp,
@@ -337,9 +360,10 @@ export const resetPassword = async ({
   email: string
   otp: string
   newPassword: string
-}) => {
-  const user = await verifyForgetPassword({ email, otp })
+}): Promise<void> => {
+  const user = await checkForgetPasswordOtp({ email, otp })
   user.password = await myHash({ plainText: newPassword })
+  user.changeCredenitalsAt = new Date()
   await user.save()
   await delByPrefix({
     prefix: userSubjectedOtpKey({
@@ -347,8 +371,6 @@ export const resetPassword = async ({
       subject: emailEventsEnum.FORGET
     })
   })
-
-  return { message: "done" }
 }
 
 const verifyOTP = async ({ userId, subject, otp }: VerifyOtpParams): Promise<void> => {
@@ -357,14 +379,16 @@ const verifyOTP = async ({ userId, subject, otp }: VerifyOtpParams): Promise<voi
     UnauthorizedException(`please try again after ${Math.ceil(blockedUntil / 60)} minutes`)
   }
 
-  const wrongOTPTrails = Number(await get({ key: userWrongOtpTrailsKey({ userId, subject }) })) || 0
+  const wrongKey = userWrongOtpTrailsKey({ userId, subject })
+  const wrongOtpTrails = Number(await get({ key: wrongKey })) || 0
 
-  if (wrongOTPTrails >= 5) {
+  if (wrongOtpTrails >= 5) {
     await set({
       key: userBlockKey({ userId, subject }),
       value: 1,
       ttl: 900
     })
+    await del({ keys: [wrongKey] })
     TooManyRequests("Too many requests try again after 15 minutes")
   }
 
@@ -372,10 +396,9 @@ const verifyOTP = async ({ userId, subject, otp }: VerifyOtpParams): Promise<voi
     key: userSubjectedOtpKey({ userId, subject })
   })
 
-  if (stored != otp) {
-    await incrBy({
-      key: userWrongOtpTrailsKey({ userId, subject })
-    })
-    BadRequestException("wrong otp")
+  if (stored === null || String(stored) !== String(otp)) {
+    const count = await incrBy({ key: wrongKey })
+    if (count === 1) await expire({ key: wrongKey, ttl: 900 })
+    BadRequestException(stored === null ? "otp expired or not requested" : "wrong otp")
   }
 }

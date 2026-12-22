@@ -1,75 +1,135 @@
 import { Router } from "express"
 import * as us from "./user.service.js"
 import { response, RoleEnum, tokenTypeEnum } from "../../common/index.js"
-import { auth, authorization, validation } from "../../common/middleware/index.js"
-import { userProfileSchema } from "./user.validation.js"
+import { auth, authorization, optionalAuth, validation } from "../../common/middleware/index.js"
+import {
+  followListSchema,
+  imageSchema,
+  searchUsersSchema,
+  updateUserSchema,
+  userIdSchema
+} from "./user.validation.js"
 import { fileTypes, multerMiddleWare, processFiles } from "../../common/middleware/multer.js"
-import { messageController } from "../message/message.controller.js"
+import { userPostsController } from "../post/post.controller.js"
 
 export const userController = Router()
 
-userController.use("/:userId/message", messageController)
+userController.use("/:userId/posts", userPostsController)
 
-userController.get(
-  "/profile",
-  auth({ tokenType: tokenTypeEnum.ACCESS }),
-  async (req, res) => {
-    response({
-      res,
-      data: req.user,
-      message: "user fetched"
-    })
-  }
-)
-
-userController.get(
-  "/user-profile/:userId",
-  validation(userProfileSchema),
-  async (req, res) => {
-    const user = await us.getUserProfile(req.validate!.params!.userId as string)
-    response({
-      res,
-      data: user,
-      message: "user fetched"
-    })
-  }
-)
+userController.get("/profile", auth({ tokenType: tokenTypeEnum.ACCESS }), async (req, res) => {
+  const data = await us.getMyProfile(req.user!)
+  response({
+    res,
+    data,
+    message: "user fetched"
+  })
+})
 
 userController.get(
   "/admin-profile",
   auth({ tokenType: tokenTypeEnum.ACCESS }),
   authorization([RoleEnum.admin]),
   async (req, res) => {
+    const data = await us.getMyProfile(req.user!)
     response({
       res,
-      data: req.user,
+      data,
       message: "user fetched"
     })
   }
 )
 
-userController.patch("/update-user", auth({}), async (req, res) => {
-  const user = await us.updateUser(req.user!, req.body)
+userController.patch("/profile", auth(), validation(updateUserSchema), async (req, res) => {
+  const data = await us.updateUser(req.user!, req.validate!.body as any)
   response({
     res,
-    data: user,
-    message: "user updated in"
+    data,
+    message: "user updated"
   })
 })
 
-userController.post(
-  "/image",
-  multerMiddleWare({ storageFolder: "users", types: fileTypes.image }).array("image", 5),
+userController.patch(
+  "/profile-image",
+  auth(),
+  multerMiddleWare({ types: fileTypes.image }).single("image"),
   processFiles({ storageFolder: "users", types: fileTypes.image }),
+  validation(imageSchema),
   async (req, res) => {
-    console.log({
-      file: req.file,
-      files: req.files
-    })
+    const data = await us.updateImage(req.user!, "image", req.validate!.file)
     response({
       res,
-      data: { f: req.files, b: req.body },
-      message: "user updated in"
+      data,
+      message: "profile image updated"
     })
   }
 )
+
+userController.patch(
+  "/cover-image",
+  auth(),
+  multerMiddleWare({ types: fileTypes.image }).single("image"),
+  processFiles({ storageFolder: "users", types: fileTypes.image }),
+  validation(imageSchema),
+  async (req, res) => {
+    const data = await us.updateImage(req.user!, "coverImage", req.validate!.file)
+    response({
+      res,
+      data,
+      message: "cover image updated"
+    })
+  }
+)
+
+userController.get("/search", validation(searchUsersSchema), async (req, res) => {
+  const data = await us.searchUsers(req.validate!.query as any)
+  response({
+    res,
+    data,
+    message: "users fetched"
+  })
+})
+
+userController.get("/:userId", optionalAuth(), validation(userIdSchema), async (req, res) => {
+  const data = await us.getUserProfile(req.validate!.params!.userId as string, req.user)
+  response({
+    res,
+    data,
+    message: "user fetched"
+  })
+})
+
+userController.post("/:userId/follow", auth(), validation(userIdSchema), async (req, res) => {
+  const data = await us.follow(req.user!, req.validate!.params as any)
+  response({
+    res,
+    data,
+    message: "followed"
+  })
+})
+
+userController.delete("/:userId/follow", auth(), validation(userIdSchema), async (req, res) => {
+  const data = await us.unfollow(req.user!, req.validate!.params as any)
+  response({
+    res,
+    data,
+    message: "unfollowed"
+  })
+})
+
+userController.get("/:userId/followers", validation(followListSchema), async (req, res) => {
+  const data = await us.getFollowers(req.validate!.params as any, req.validate!.query as any)
+  response({
+    res,
+    data,
+    message: "followers fetched"
+  })
+})
+
+userController.get("/:userId/following", validation(followListSchema), async (req, res) => {
+  const data = await us.getFollowing(req.validate!.params as any, req.validate!.query as any)
+  response({
+    res,
+    data,
+    message: "following fetched"
+  })
+})

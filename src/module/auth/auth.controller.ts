@@ -1,26 +1,35 @@
 import { Router } from "express"
 import * as authService from "./auth.service.js"
 import { response, tokenTypeEnum, validation, auth } from "../../common/index.js"
-import { loginSchema, signupSchema } from "./auth.validation.js"
+import {
+  confirmEmailSchema,
+  forgetPasswordSchema,
+  loginSchema,
+  loginWithGmailSchema,
+  logoutSchema,
+  resendOtpSchema,
+  resetPasswordSchema,
+  signupSchema,
+  verifyForgetPasswordSchema
+} from "./auth.validation.js"
 
 export const authController = Router()
 
 authController.post("/signup", validation(signupSchema), async (req, res) => {
-  console.log(req.validate)
   const user = await authService.signup(req.validate!.body as any)
   response({
     res,
     data: user,
     status: 201,
-    message: "user created"
+    message: "user created , check your email to confirm it"
   })
 })
 
 authController.post("/login", validation(loginSchema), async (req, res) => {
-  const user = await authService.login(req.validate!.body as any)
+  const tokens = await authService.login(req.validate!.body as any)
   response({
     res,
-    data: user,
+    data: tokens,
     message: "user logged in"
   })
 })
@@ -38,8 +47,8 @@ authController.post(
   }
 )
 
-authController.post("/loginWithGmail", async (req, res) => {
-  const { tokens, status } = await authService.loginWithGmail(req.body)
+authController.post("/loginWithGmail", validation(loginWithGmailSchema), async (req, res) => {
+  const { tokens, status } = await authService.loginWithGmail(req.validate!.body as any)
   response({
     res,
     data: tokens,
@@ -51,52 +60,57 @@ authController.post("/loginWithGmail", async (req, res) => {
 authController.post(
   "/logout",
   auth({ tokenType: tokenTypeEnum.REFRESH }),
+  validation(logoutSchema),
   async (req, res) => {
-    await authService.logout(req.payload!, req.body)
+    await authService.logout(req.payload!, (req.validate!.body ?? {}) as any)
     response({
-      res
+      res,
+      message: "logged out"
     })
   }
 )
 
-authController.post("/confirm-email", async (req, res) => {
-  await authService.confirmEmail(req.body)
+authController.post("/confirm-email", validation(confirmEmailSchema), async (req, res) => {
+  await authService.confirmEmail(req.validate!.body as any)
   response({
     res,
     message: "Your email confirmed"
   })
 })
 
-authController.post("/resend-otp", async (req, res) => {
-  await authService.resendOtp(req.body)
+authController.post("/resend-otp", validation(resendOtpSchema), async (req, res) => {
+  await authService.resendOtp(req.validate!.body as any)
   response({
     res,
     message: "New email send"
   })
 })
 
-authController.post("/forget-password", async (req, res) => {
-  await authService.forgetPassword(req.body)
+authController.post("/forget-password", validation(forgetPasswordSchema), async (req, res) => {
+  await authService.forgetPassword(req.validate!.body as any)
   response({
     res,
     message: "New email send"
   })
 })
 
-authController.post("/verify-forget-password-otp", async (req, res) => {
-  const data = await authService.verifyForgetPassword(req.body)
-  response({
-    res,
-    message: "done",
-    data
-  })
-})
+authController.post(
+  "/verify-forget-password-otp",
+  validation(verifyForgetPasswordSchema),
+  async (req, res) => {
+    const data = await authService.verifyForgetPassword(req.validate!.body as any)
+    response({
+      res,
+      message: "done",
+      data
+    })
+  }
+)
 
-authController.post("/reset-password", async (req, res) => {
-  const data = await authService.resetPassword(req.body)
+authController.post("/reset-password", validation(resetPasswordSchema), async (req, res) => {
+  await authService.resetPassword(req.validate!.body as any)
   response({
     res,
-    message: "done",
-    data
+    message: "password changed , please login again"
   })
 })

@@ -1,0 +1,74 @@
+import { Router } from "express"
+import * as cs from "./comment.service.js"
+import { auth, optionalAuth, response, validation } from "../../common/index.js"
+import {
+  createCommentSchema,
+  deleteCommentSchema,
+  getCommentsSchema,
+  updateCommentSchema
+} from "./comment.validation.js"
+
+export const commentController = Router({
+  caseSensitive: true,
+  strict: true,
+  mergeParams: true
+})
+
+commentController.post("/", auth(), validation(createCommentSchema), async (req, res) => {
+  const data = await cs.createComment(
+    req.user!,
+    req.validate!.params as any,
+    req.validate!.body as any
+  )
+  response({
+    res,
+    status: 201,
+    message: "Comment created",
+    data
+  })
+})
+
+commentController.get("/", optionalAuth(), validation(getCommentsSchema), async (req, res) => {
+  const data = await cs.getComments(
+    req.user,
+    req.validate!.params as any,
+    req.validate!.query as any
+  )
+  response({
+    res,
+    message: "Comments fetched",
+    data
+  })
+})
+
+commentController.patch(
+  "/:commentId",
+  auth(),
+  validation(updateCommentSchema),
+  async (req, res) => {
+    const data = await cs.updateComment(
+      req.user!,
+      req.validate!.params as any,
+      req.validate!.body as any
+    )
+    response({
+      res,
+      message: "Comment updated",
+      data
+    })
+  }
+)
+
+commentController.delete(
+  "/:commentId",
+  auth(),
+  validation(deleteCommentSchema),
+  async (req, res) => {
+    const data = await cs.deleteComment(req.user!, req.validate!.params as any)
+    response({
+      res,
+      message: "Comment deleted",
+      data
+    })
+  }
+)

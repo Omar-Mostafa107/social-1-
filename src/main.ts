@@ -1,55 +1,74 @@
 import express from "express"
+import { resolve } from "node:path"
 import cors from "cors"
 import helmet from "helmet"
-import geoip from "geoip-lite"
 import morgan from "morgan"
+import { rateLimit } from "express-rate-limit"
 import configService from "./config/config.service.js"
 import { dbConnect } from "./database/connection.js"
-import { errorHandler, UnauthorizedException } from "./common/index.js"
-import { authController, messageController, userController } from "./module/index.js"
-
-if (process.env.NODE_ENV === "production") {
-  console.log = () => {}
-  console.error = () => {}
-}
+import { errorHandler, NotFoundException } from "./common/index.js"
+import { authController, postController, userController } from "./module/index.js"
 
 const app = express()
 const port = configService.port
+const isProd = process.env.NODE_ENV === "production"
 
 await dbConnect()
 
-app.use(morgan("dev"))
+if (configService.TRUST_PROXY) {
+  app.set("trust proxy", configService.TRUST_PROXY)
+}
 
-app.use(express.json())
-app.use(async (req, _res, next) => {
-  console.log(req.ip)
-  console.log(req.ips)
-  const rawIp = req.headers["x-forward-for"]
-  const ip = Array.isArray(rawIp) ? rawIp[0] : (rawIp ?? "")
-  const data = geoip.lookup(ip)
-  console.log(data)
-  next()
-})
-app.use(helmet())
+app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }))
+
 app.use(
   cors({
     origin: function (origin, cb) {
       if (origin !== undefined && !configService.ORIGINS.includes(origin)) {
-        throw UnauthorizedException()
+        return cb(Object.assign(new Error("origin not allowed"), { cause: 403 }))
       }
       cb(null, origin)
     }
   })
 )
 
-app.use("/auth", authController)
+app.use(morgan(isProd ? "combined" : "dev"))
+
+app.use(
+  rateLimit({
+    windowMs: 60 * 1000,
+    limit: configService.RATE_LIMIT_MAX,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { message: "Too many requests, please try again later" }
+  })
+)
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: configService.AUTH_RATE_LIMIT_MAX,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  message: { message: "Too many attempts, please try again later" }
+})
+
+app.use(express.json({ limit: "1mb" }))
+
+app.use("/uploads", express.static(resolve("uploads")))
+
+app.use("/auth", authLimiter, authController)
 app.use("/user", userController)
-app.use("/message", messageController)
+app.use("/post", postController)
 
 app.get("/", (_req, res) => {
   res.status(200).json({
     message: "i'm running"
   })
+})
+
+app.use((_req, _res, _next) => {
+  NotFoundException("route not found")
 })
 
 app.use(errorHandler)

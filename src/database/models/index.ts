@@ -1,2 +1,5 @@
 export { userModel, type IUser, type UserDocument } from "./user.model.js"
-export { messageModel, type IMessage, type MessageDocument } from "./message.model.js"
+export { postModel, type IPost, type PostDocument } from "./post.model.js"
+export { commentModel, type IComment, type CommentDocument } from "./comment.model.js"
+export { followModel, type IFollow, type FollowDocument } from "./follow.model.js"
+export { likeModel, type ILike, type LikeDocument } from "./like.model.js"

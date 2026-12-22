@@ -1,8 +1,7 @@
 import type { JwtPayload } from "jsonwebtoken"
-import type { HydratedDocument } from "mongoose"
-import type { IUser } from "../database/models/user.model.js"
+import type { UserDocument, IUser } from "../database/models/user.model.js"
 
-export type RequestUser = HydratedDocument<IUser> | IUser
+export type RequestUser = UserDocument
 
 export interface AuthJwtPayload extends JwtPayload {
   sub?: string
@@ -11,6 +10,8 @@ export interface AuthJwtPayload extends JwtPayload {
   exp?: number
   aud?: string | string[]
 }
+
+export type PlainUser = IUser & Record<string, unknown>
 
 declare global {
   namespace Express {

@@ -36,6 +36,15 @@ export const auth = ({ tokenType = tokenTypeEnum.ACCESS }: AuthMiddlewareParams 
   }
 }
 
+export const optionalAuth = ({
+  tokenType = tokenTypeEnum.ACCESS
+}: AuthMiddlewareParams = {}): RequestHandler => {
+  return async (req, res, next) => {
+    if (!req?.headers?.authorization) return next()
+    return auth({ tokenType })(req, res, next)
+  }
+}
+
 export const authLogic = async (
   prefix: string,
   token: string,
@@ -44,17 +53,16 @@ export const authLogic = async (
   switch (prefix) {
     case authEnum.basic: {
       const data = Buffer.from(token, "base64").toString()
-      console.log({ data })
       const [email, password] = data.split(":")
       const user = await ur.findOne({ filter: { email } })
 
-      if (!user) {
+      if (!user || !user.password) {
         NotFoundException("user not found")
       }
 
       const correctPassword = await myCompare({
         plainText: password,
-        encrypted: user.password ?? ""
+        encrypted: user.password
       })
 
       if (!correctPassword) {

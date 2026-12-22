@@ -1,6 +1,7 @@
 export {
   errorHandler,
   auth,
+  optionalAuth,
   authorization,
   validation,
   fileTypes,
@@ -13,21 +14,21 @@ export {
   tokenTypeEnum,
   RoleEnum,
   authEnum,
-  FilterTypeEnum,
   ProviderEnum,
   LangEnum,
   logoutEnum,
   emailEventsEnum,
+  PrivacyEnum,
   type GenderEnumType,
   type HashEnumType,
   type TokenTypeEnumType,
   type RoleEnumType,
   type AuthEnumType,
-  type FilterTypeEnumType,
   type ProviderEnumType,
   type LangEnumType,
   type LogoutEnumType,
-  type EmailEventsEnumType
+  type EmailEventsEnumType,
+  type PrivacyEnumType
 } from "./enums/index.js"
 export { myCompare, myHash } from "./security/index.js"
 export {
@@ -38,6 +39,7 @@ export {
   NotFoundException,
   TooManyRequests,
   UnauthorizedException,
+  removeFiles,
   gf
 } from "./utils/index.js"
 export { transporter } from "./service/index.js"
